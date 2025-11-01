@@ -1,0 +1,65 @@
+@extends('layout.app')
+
+@section('title') {{ isset($title)? $title : '' }} @endsection
+
+
+
+@section('content')
+
+
+
+<div class="panel panel-flat">
+
+    <div class="panel-heading">
+        <h5 class="panel-title">{{ isset($title)? $title : '' }} {{ $tags }}</h5>
+        <div class="heading-elements">
+            <a href="{{ route('permissions.index') }}" class="btn btn-md btn-warning">Back</a>
+        </div>
+    </div>
+
+    <div class="panel-body">
+
+        <div class="row">
+            <div class="col-sm-8">
+
+                <form class="form-horizontal" action="{{ isset($record->id)? route('permissions.update',['permission' => $record->id]) : route('permissions.store') }}" method="post">
+
+                    @csrf
+
+                    @if(isset($record->id))
+                    @method('put')
+                    @endif
+
+                    <div class="form-group">
+                        <label class="control-label col-lg-2">Name</label>
+                        <div class="col-lg-10">
+                            <input type="text" name="name" class="form-control" placeholder="Name" value="{{ isset($record->name)? $record->name: old('name') }}">
+                            @error('name') <div class="text-danger">{{ $message }}</div> @enderror
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="control-label col-lg-2">Description</label>
+                        <div class="col-lg-10">
+                            <input type="text" name="description" class="form-control" placeholder="Description" value="{{ isset($record->description)? $record->description : old('description') }}">
+                            @error('description') <div class="text-danger">{{ $message }}</div> @enderror
+                        </div>
+                    </div>
+
+                    <div class="form-group text-center">
+                        <button type="submit" class="btn btn-sm btn-primary">{{ $tags }}</button>
+                    </div>
+
+                </form>
+            </div>
+        </div>
+        
+
+    </div>
+
+
+</div>
+
+
+
+@endsection

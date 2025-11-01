@@ -1,0 +1,300 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+
+use Illuminate\Support\Facades\DB;
+
+use DataTables;
+
+use App\Helpers\AppHelp;
+use App\Helpers\WhatsApp;
+
+use App\Exports\Accomodation;
+use Maatwebsite\Excel\Facades\Excel;
+
+class RevokeController extends Controller
+{
+    
+
+    protected $user_id = null;
+    public function __construct(){
+        $this->middleware('permission:RevokeData', ['only' => ['index']]);
+        $this->middleware('permission:RevokeData', ['only' => ['create','store']]);
+        $this->middleware('permission:RevokeData', ['only' => ['edit','update']]);
+        $this->middleware('permission:RevokeData', ['only' => ['destroy']]);
+        $this->middleware(function($request,$next){
+            $this->user_id = session('LetLogAdmin.uId');
+            return $next($request);
+        });
+    }
+
+    
+
+    
+    // Details
+    public function index(Request $request){
+
+        if($request->ajax()) {
+
+            $from_date = request('start_date');
+            $to_date = request('end_date');
+            $date_type = request('date_type');
+
+            // Get the session value for filtering
+            $selectedEventId = session('selected_event_id');
+            $selectedGender = session('selected_gender');
+            $selectedLeads = session('selected_leads');
+
+            // Query
+            $query = DB::table('accomodations as a')
+                ->leftJoin('lead_settings as ls','a.segregate','=','ls.id')
+                ->leftJoin('event_settings as es','a.event_id','=','es.event_id');
+            if ($request->filled('guest_id')) {
+                $query->where('a.id', $request->guest_id);
+            }
+            // Filter 
+            $query = $query->when(!empty($selectedEventId), function($query) use ($selectedEventId) {
+                if (is_numeric($selectedEventId)) {
+                    return $query->where('a.event_id', $selectedEventId);
+                } else {
+                    return $query->where('a.source', $selectedEventId);
+                }
+            });
+
+            // gender
+            $query = $query->when(!empty($selectedGender), function($query) use ($selectedGender) {
+                return $query->where('a.gender', $selectedGender);
+            });
+
+            // Leads
+            $query = $query->when(!empty($selectedLeads), function($query) use ($selectedLeads) {
+                return $query->where('a.segregate', $selectedLeads);
+            });
+
+            // if deleted dont display
+            $query = $query->where('a.is_deleted','=',1);
+
+            // event records user location wise
+            $eventIds = AppHelp::eventId();
+            if(!empty($eventIds)){
+                $query = $query->whereIn('a.event_id',$eventIds);
+            }
+
+            $query = $query->where('es.status',1);
+            
+            $totalRecords = $query->count();
+
+            $data =  $query->orderBy('a.id','desc')
+                ->select('a.id','a.reg_id','a.event_id','a.source','a.photo','a.fname','a.lname',
+                'a.gender','a.age','a.mobile','a.address','a.address1','a.city','a.state','a.zipcode',
+                'a.accomodation','a.arrival_date','a.departure_date','a.comments','a.status','a.segregate',
+                'ls.name as lead_name','ls.color_code','a.created_at','es.event_short_code','a.association'
+                )
+                ->get();
+        
+            return DataTables::of($data)
+                ->addIndexColumn()
+                ->addColumn('exp', function($row){
+                    return '<span><i class="icon-plus-circle2 text-success"></i></span>';
+                })
+                ->addColumn('totals', function($row) use($totalRecords){
+                    return $totalRecords;
+                })
+                ->addColumn('regId', function($row){
+                    return (($row->source == 'EFORM')? '<i class="icon-link text-success"></i>  ' : '<i class="icon-file-text text-warning"></i>  ') . $row->reg_id;
+                })
+                ->addColumn('rows', function($row){
+                    return '<input type="checkbox" class="row-checkbox" value='.$row->id.'>';
+                })
+                ->addColumn('status', function($row){
+
+                    $required = ($row->accomodation == 'Required')? '<i class="icon-home7 text-success"></i>' : '';
+
+                    if(is_numeric($row->status)){
+                        $s = AppHelp::status($row->status);
+                        $color = !empty($s['color'])? $s['color'] : '';
+                        $name = !empty($s['name'])? $s['name'] : '';
+                        return '<strong style="color:'.$color.';">'.$name.'</strong><br>' .$required;
+                    }
+                    return '';
+                })
+                ->addColumn('segregate', function($row){
+                    return '<span style="background-color:'.$row->color_code.';color:#fff;padding:2px;border-radius:2px;">'.$row->lead_name.'<span>';
+                })
+                ->addColumn('photo', function($row){
+                    return "<img src=".asset('register/photo/'.$row->photo)." alt='Photo' class='img-responsive' style='max-width:50px;' />";
+                })
+                ->addColumn('name', function($row){
+                    return $row->fname.' '.$row->lname;
+                })
+                ->addColumn('city', function($row){
+                    return $row->city;
+                })
+                ->addColumn('arrival_date', function($row){
+                    return date('Y-m-d H:i:s A', strtotime($row->arrival_date));
+                })
+                ->addColumn('departure_date', function($row){
+                    return date('Y-m-d H:i:s A', strtotime($row->departure_date));
+                })
+                ->addColumn('created_at', function($row){
+                    return date('Y-m-d H:i:s A', strtotime($row->created_at));
+                })
+                ->addColumn('comments', function($row){
+                    return $row->comments;
+                })
+                ->rawColumns(['exp','totals','regId','rows','photo','name','gender','city','departure_date','arrival_date','comments','status','segregate','created_at'])
+                ->make(true);
+        }
+    
+
+        $data['status'] = AppHelp::status();
+        
+        $data['segregate'] = AppHelp::types();
+
+        $data['events'] = AppHelp::events();
+
+        $data['buildings'] = AppHelp::buildings();
+
+        $data['type'] = !empty($request->type)? $request->type : null;
+        $data['gender'] = !empty($request->gender)? $request->gender : null;
+        $data['fdate'] = !empty($request->fdate)? $request->fdate : null;
+        $data['tdate'] = !empty($request->tdate)? $request->tdate : null;
+        
+        $data['guest_id'] = $request->guest_id ?? null;
+
+        $data['title'] = "Accomodations Deleted";
+        $data['tags'] = "Accomodations Deleted List";
+        return view('accomodations.revoke_acc_data',$data);
+    }
+
+
+    // get details date wise
+    public function moreData(Request $request){
+
+        if($request->ajax()){
+
+            $id = $request->id;
+
+            $sql = DB::table('accomodations as a')
+            ->where('a.id','=',$id)
+            ->select([
+                'a.id',
+                DB::raw('IFNULL(a.association, "") as association'),
+                DB::raw('IFNULL(a.member, "") as member'),
+                DB::raw('IFNULL(a.agency_name, "") as agency_name'),
+                DB::raw('IFNULL(a.visit_purpose, "") as visit_purpose'),
+                DB::raw('IFNULL(a.duration, "") as duration'),
+                DB::raw('IFNULL(a.reference, "") as reference'),
+                DB::raw('IFNULL(a.address, "") as address'),
+                DB::raw('IFNULL(a.address1, "") as address1'),
+                DB::raw('IFNULL(a.city, "") as city'),
+                DB::raw('IFNULL(a.state, "") as state'),
+                DB::raw('IFNULL(a.zipcode, "") as zipcode'),
+                DB::raw('IFNULL(a.participated, "") as participated'),
+                DB::raw('IFNULL(a.expected, "") as expected'),
+                DB::raw('IFNULL(a.specific_learn, "") as specific_learn'),
+                DB::raw('IFNULL(a.emobile, "") as emobile'),
+                DB::raw('IFNULL(a.relationship, "") as relationship'),
+                DB::raw('IFNULL(a.email, "") as email'),
+                DB::raw('IFNULL(a.marital, "") as marital'),
+                DB::raw('IFNULL(a.education, "") as education'),
+                DB::raw('IFNULL(a.occupation, "") as occupation'),
+                DB::raw('IFNULL(a.reg_type,"") as reg_type'),
+                DB::raw('IFNULL(a.studied,"") as studied'),
+                DB::raw('IFNULL(a.part_sadhana,"") as part_sadhana'),
+                DB::raw('IFNULL(a.goal_sadhana,"") as goal_sadhana'),
+                DB::raw('IFNULL(a.designation,"") as designation'),
+                DB::raw('IFNULL(a.zone_center,"") as zone_center'),
+                DB::raw('IFNULL(a.sanidhya_before,"") as sanidhya_before'),
+                DB::raw('IFNULL(a.sangh_name,"") as sangh_name'),
+                DB::raw('IFNULL(a.tap_sadhana,"") as tap_sadhana'),
+
+                DB::raw('IFNULL(a.seva_types,"") as seva_types'),
+                DB::raw('IFNULL(a.seva_skills,"") as seva_skills'),
+                DB::raw('IFNULL(a.seva_why,"") as seva_why'),
+
+                DB::raw('IFNULL(a.name_dlaw,"") as name_dlaw'),
+                DB::raw('IFNULL(a.name_inlaw,"") as name_inlaw'),
+                DB::raw('IFNULL(a.photo_dlaw,"") as photo_dlaw'),
+                DB::raw('IFNULL(a.photo_inlaw,"") as photo_inlaw'),
+                DB::raw('IFNULL(a.mobile_dlaw,"") as mobile_dlaw'),
+                DB::raw('IFNULL(a.mobile_inlaw,"") as mobile_inlaw'),
+                DB::raw('IFNULL(a.age_dlaw,"") as age_dlaw'),
+                DB::raw('IFNULL(a.age_mlaw,"") as age_mlaw'),
+
+
+            ])
+            ->get();
+
+            if($sql->isNotEmpty()){
+
+                $data = [];
+
+                foreach ($sql as $key => $val) {
+                    $val->photo_dlaw = asset('register/photo/'.$val->photo_dlaw);
+                    $val->photo_inlaw = asset('register/photo/'.$val->photo_inlaw);
+                    array_push($data,$val);
+                }
+
+                return response()->json([
+                    'status' => 1,
+                    'data' => $data
+                ]);
+            }
+
+            return response()->json([
+                'status' => 0,
+            ]);
+
+        }
+
+    }
+
+
+
+    // delete
+    public function revoke(Request $request){
+
+        if ($request->ajax()) {
+
+            $rowId = $request->rowId;
+
+            $sql = DB::table('accomodations')
+                ->whereIn('id',$rowId)
+                ->update([
+                    'is_deleted' => 0,
+                    'revoke_by' => $this->user_id,
+                    'revoked_at' => date('Y-m-d H:i:s')
+                ]);
+
+            // logs
+            AppHelp::log($rowId,'Update','Revoked',[]);
+            
+            if($sql){
+
+                return response()->json([
+                    'status' => 1,
+                    'message' => 'Revoked successfully'
+                ]);
+            }
+
+            return response()->json([
+                'status' => 0,
+                'message' => 'Oops something went wrong!'
+            ]);
+
+           
+        }
+
+        return response()->json([
+            'status' => 0,
+            'message' => 'Invalid request'
+        ]);
+    }
+
+
+
+
+}
